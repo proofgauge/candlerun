@@ -31,6 +31,7 @@ STUDIO_HTML = """<!doctype html>
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>candlerun studio</title>
   <style>
+:root { color-scheme: dark; }
     :root {
       --bg: #0a0e14;
       --panel: #111722;
