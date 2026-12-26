@@ -147,41 +147,89 @@ STUDIO_HTML = """<!doctype html>
     button.secondary { background: var(--accent2); color: #0a0e14; border-color: var(--accent2); }
     button:hover { opacity: 0.92; }
     .status { font-size: 12px; color: var(--muted); font-family: ui-monospace, monospace; }
+
+    /* Keep both work areas reachable when a second column no longer fits. */
+    .studio-nav { display: none; }
+    #studio-editor, #studio-preview { min-width: 0; }
+    #status { max-width: 100%; overflow-wrap: anywhere; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    @media (max-width: 800px) {
+      html { scroll-padding-top: 52px; }
+      body { display: block; height: auto; overflow: visible; }
+      .studio-nav {
+        display: flex;
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        background: var(--bg);
+        border-bottom: 1px solid var(--border);
+      }
+      .studio-nav a {
+        flex: 1;
+        color: var(--accent);
+        text-align: center;
+        padding: 13px 4px;
+        font-size: 15px;
+        font-weight: 600;
+        text-underline-offset: 3px;
+      }
+      .studio-nav a:focus-visible { outline-offset: -3px; }
+      aside { border-right: 0; padding: 14px; overflow: visible; }
+      .row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .row > *, select, input, textarea { min-width: 0; max-width: 100%; }
+      button, select, input:not([type="checkbox"]) { min-height: 44px; }
+      select, textarea, input[type="text"], input[type="number"] { font-size: 16px; }
+      button { white-space: normal; overflow-wrap: anywhere; }
+      main { padding: 14px; overflow: visible; }
+      .controls { padding: 10px; }
+      .scrubber-row { gap: 8px; }
+      .scrubber-row input[type="range"] { min-width: 0; margin: 0; }
+      .btn-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .btn-row #status { grid-column: 1 / -1; }
+      .toggles { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 420px) {
+      .row { grid-template-columns: minmax(0, 1fr); }
+    }
   </style>
 </head>
 <body>
-  <aside>
+  <nav class="studio-nav" aria-label="Studio sections">
+    <a href="#studio-editor">Settings</a>
+    <a href="#studio-preview">Preview</a>
+  </nav>
+  <aside id="studio-editor" tabindex="-1" aria-label="Settings">
     <header>
       <h1>CANDLERUN STUDIO</h1>
       <p>Broadcast Financial Candlestick Playback Renderer</p>
     </header>
     <div class="row">
       <div>
-        <label>Sample Dataset</label>
+        <label for="sample">Sample Dataset</label>
         <select id="sample"></select>
       </div>
       <div>
-        <label>Theme</label>
+        <label for="theme">Theme</label>
         <select id="theme"></select>
       </div>
     </div>
     <div class="row">
       <div>
-        <label>Symbol</label>
+        <label for="symbol">Symbol</label>
         <input id="symbol" type="text" value="SPX" />
       </div>
       <div>
-        <label>Title</label>
+        <label for="title">Title</label>
         <input id="title" type="text" value="Market Playback" />
       </div>
     </div>
     <div class="row">
       <div>
-        <label>SMA Periods (csv)</label>
+        <label for="sma">SMA Periods (csv)</label>
         <input id="sma" type="text" value="20" />
       </div>
       <div>
-        <label>EMA Periods (csv)</label>
+        <label for="ema">EMA Periods (csv)</label>
         <input id="ema" type="text" value="50" />
       </div>
     </div>
@@ -194,22 +242,22 @@ STUDIO_HTML = """<!doctype html>
       <label class="toggle"><input id="transparent" type="checkbox" /> Alpha WebM</label>
     </div>
     <div>
-      <label>OHLCV CSV (date,open,high,low,close,volume)</label>
+      <label for="ohlcv">OHLCV CSV (date,open,high,low,close,volume)</label>
       <textarea id="ohlcv"></textarea>
     </div>
     <div>
-      <label>Event Pins CSV (date,label,kind)</label>
+      <label for="events_csv">Event Pins CSV (date,label,kind)</label>
       <textarea id="events_csv" style="min-height: 78px;"></textarea>
     </div>
     <button class="primary" id="refreshBtn">Update Preview</button>
   </aside>
-  <main>
+  <main id="studio-preview" tabindex="-1" aria-label="Preview">
     <div class="stage">
       <img id="preview" alt="candlerun live preview" />
     </div>
     <div class="controls">
       <div class="scrubber-row">
-        <span style="font-size:12px;color:var(--muted);">Playback</span>
+        <label for="progress" style="margin:0">Playback</label>
         <input id="progress" type="range" min="0" max="100" value="100" />
         <span id="progVal" style="font-family:monospace;font-size:12px;width:44px;text-align:right;">100%</span>
       </div>
@@ -218,7 +266,7 @@ STUDIO_HTML = """<!doctype html>
         <button class="secondary" onclick="exportFile('gif')">Export GIF</button>
         <button onclick="exportFile('mp4')">Export MP4</button>
         <button onclick="exportFile('webm')">Export WebM</button>
-        <span id="status" class="status" style="margin-left:auto;align-self:center;">Ready</span>
+        <span id="status" role="status" class="status" style="margin-left:auto;align-self:center;">Ready</span>
       </div>
     </div>
   </main>
