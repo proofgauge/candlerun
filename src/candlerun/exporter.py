@@ -11,6 +11,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
+from candlerun._encoder import frame_pipe
 from candlerun._output import gif_delays, staged_output
 
 from .data import get_sample_dataset
@@ -61,7 +62,7 @@ def render_gif(
         if ffmpeg:
             with tempfile.TemporaryDirectory(prefix="candlerun_gif_") as tmp:
                 tmp_dir = Path(tmp)
-                raw_mp4 = tmp_dir / "raw.mp4"
+                intermediate = tmp_dir / "raw.mkv"
                 palette = tmp_dir / "palette.png"
                 cmd_raw = [
                     ffmpeg,
@@ -79,38 +80,22 @@ def render_gif(
                     "-i",
                     "-",
                     "-c:v",
-                    "libx264",
-                    "-preset",
-                    "ultrafast",
-                    "-crf",
-                    "12",
+                    "ffv1",
                     "-pix_fmt",
-                    "yuv420p",
-                    str(raw_mp4),
+                    "bgr0",
+                    str(intermediate),
                 ]
-                proc = subprocess.Popen(
-                    cmd_raw,
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.PIPE,
-                )
-                assert proc.stdin is not None
-                try:
-                    for p in _frame_progresses(total_frames, hold_frames):
-                        frame = renderer.render_frame(progress=p).convert("RGB")
-                        proc.stdin.write(frame.tobytes())
-                finally:
-                    proc.stdin.close()
-                stderr_raw = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else ""
-                if proc.wait() != 0:
-                    raise RuntimeError(f"FFmpeg raw encode failed: {stderr_raw}")
-
+                with frame_pipe(
+                    cmd_raw, (config.width, config.height), "RGB", total_frames
+                ) as send:
+                    for progress in _frame_progresses(total_frames, hold_frames):
+                        send(renderer.render_frame(progress=progress))
                 subprocess.run(
                     [
                         ffmpeg,
                         "-y",
                         "-i",
-                        str(raw_mp4),
+                        str(intermediate),
                         "-vf",
                         "palettegen=max_colors=256:stats_mode=diff",
                         str(palette),
@@ -124,7 +109,7 @@ def render_gif(
                         ffmpeg,
                         "-y",
                         "-i",
-                        str(raw_mp4),
+                        str(intermediate),
                         "-i",
                         str(palette),
                         "-lavfi",
@@ -203,22 +188,11 @@ def render_mp4(
             "+faststart",
             str(out),
         ]
-        proc = subprocess.Popen(
-            cmd,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-        )
-        assert proc.stdin is not None
-        try:
-            for p in _frame_progresses(total_frames, hold_frames):
-                frame = renderer.render_frame(progress=p).convert("RGB")
-                proc.stdin.write(frame.tobytes())
-        finally:
-            proc.stdin.close()
-        stderr_out = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else ""
-        if proc.wait() != 0:
-            raise RuntimeError(f"FFmpeg MP4 export failed: {stderr_out}")
+        with frame_pipe(
+            cmd, (cfg.width, cfg.height), "RGB", total_frames
+        ) as send:
+            for progress in _frame_progresses(total_frames, hold_frames):
+                send(renderer.render_frame(progress=progress))
         return final
 
 
@@ -273,23 +247,11 @@ def render_webm(
             out_pix,
             str(out),
         ]
-        proc = subprocess.Popen(
-            cmd,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-        )
-        assert proc.stdin is not None
-        try:
-            for p in _frame_progresses(total_frames, hold_frames):
-                frame = renderer.render_frame(progress=p)
-                frame = frame.convert("RGBA") if cfg.transparent else frame.convert("RGB")
-                proc.stdin.write(frame.tobytes())
-        finally:
-            proc.stdin.close()
-        stderr_out = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else ""
-        if proc.wait() != 0:
-            raise RuntimeError(f"FFmpeg WebM export failed: {stderr_out}")
+        with frame_pipe(
+            cmd, (cfg.width, cfg.height), "RGBA" if cfg.transparent else "RGB", total_frames
+        ) as send:
+            for progress in _frame_progresses(total_frames, hold_frames):
+                send(renderer.render_frame(progress=progress))
         return final
 
 
