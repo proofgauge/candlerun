@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from PIL import Image, ImageDraw
 
@@ -74,7 +74,8 @@ class CandleRenderer:
     """High-precision CPU candlestick chart renderer with dynamic Y-axis auto-framing."""
 
     def __init__(self, dataset: Dataset, config: ChartConfig | None = None) -> None:
-        self.dataset = dataset
+        # Rebuild the time index from a snapshot if the caller edited the bar list.
+        self.dataset = replace(dataset)
         self.config = config or ChartConfig()
         self.theme: Theme = get_theme(self.config.theme)
         self.series = self._precompute()
@@ -92,29 +93,19 @@ class CandleRenderer:
                 num_std=self.config.bollinger_std,
             )
 
-        date_to_idx = {b.date: i for i, b in enumerate(bars)}
-
-        def _nearest_idx(target_date: str) -> int | None:
-            if target_date in date_to_idx:
-                return date_to_idx[target_date]
-            for i, b in enumerate(bars):
-                if b.date >= target_date:
-                    return i
-            return len(bars) - 1 if bars else None
-
-        indexed_events: list[tuple[int, EventPin]] = []
+        timeline = self.dataset._timeline
+        indexed_events = []
         for ev in self.dataset.events:
-            idx = _nearest_idx(ev.date)
+            idx = timeline.event(ev.date)
             if idx is not None:
                 indexed_events.append((idx, ev))
         indexed_events.sort(key=lambda pair: pair[0])
 
-        indexed_regimes: list[tuple[int, int, RegimeZone]] = []
+        indexed_regimes = []
         for reg in self.dataset.regimes:
-            s_idx = _nearest_idx(reg.start_date)
-            e_idx = _nearest_idx(reg.end_date)
-            if s_idx is not None and e_idx is not None and e_idx >= s_idx:
-                indexed_regimes.append((s_idx, e_idx, reg))
+            indices = timeline.interval(reg.start_date, reg.end_date)
+            if indices is not None:
+                indexed_regimes.append((*indices, reg))
 
         return _PrecomputedSeries(
             closes=closes,
@@ -123,7 +114,7 @@ class CandleRenderer:
             bb_upper=bb_u,
             bb_mid=bb_m,
             bb_lower=bb_l,
-            date_to_idx=date_to_idx,
+            date_to_idx=timeline.by_label,
             indexed_events=indexed_events,
             indexed_regimes=indexed_regimes,
         )

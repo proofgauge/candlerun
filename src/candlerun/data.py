@@ -8,18 +8,65 @@ import io
 import json
 import math
 import random
+from collections.abc import Iterator
 from pathlib import Path
 
-from .models import Bar, Dataset, EventPin, RegimeZone
+from .models import Bar, Dataset, EventPin, RegimeZone, _FileRows
 
 
-def _parse_float(value: str | float | int | None, default: float = 0.0) -> float:
-    if value is None or value == "":
-        return default
-    if isinstance(value, (int, float)):
-        return float(value)
-    cleaned = str(value).strip().replace(",", "").replace("$", "")
-    return float(cleaned) if cleaned else default
+def _csv_rows(text: str) -> Iterator[dict[str, str]]:
+    reader = csv.DictReader(io.StringIO(text.strip().lstrip("\ufeff")), strict=True)
+    try:
+        if not reader.fieldnames:
+            raise ValueError("CSV input has no header row.")
+        columns = [col.strip().lower() for col in reader.fieldnames]
+        if len(set(columns)) != len(columns):
+            raise ValueError("Duplicate CSV column names")
+        for row in reader:
+            if None in row:
+                raise ValueError(f"Unexpected fields on CSV line {reader.line_num}")
+            yield {k.strip().lower(): (v or "").strip() for k, v in row.items()}
+    except csv.Error as exc:
+        raise ValueError(f"Invalid CSV near line {reader.line_num}: {exc}") from exc
+
+
+def _row_time(row: dict) -> str:
+    if not isinstance(row, dict):
+        raise ValueError("Expected an object for each row")
+
+    def text(key: str) -> str:
+        value = row.get(key)
+        if value is None:
+            return ""
+        if isinstance(value, bool) or not isinstance(value, str | int | float):
+            raise ValueError(f"Invalid {key}")
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ValueError(f"Invalid {key}")
+        return str(value).strip()
+
+    date, clock = text("date"), text("time")
+    if date and clock:
+        # A table may split one intraday timestamp across two columns.
+        return f"{date}T{clock}"
+    stamp = date or clock or text("timestamp")
+    if stamp:
+        return stamp
+    raise ValueError("Each row needs a date, time or timestamp")
+
+
+def _bar(row: dict) -> Bar:
+    date = _row_time(row)
+
+    def number(field: str) -> float:
+        raw = row.get(field)
+        if field == "volume" and (raw is None or raw == ""):
+            return 0.0
+        try:
+            return float(str(raw).strip().replace(",", "").replace("$", ""))
+        except ValueError as exc:
+            raise ValueError(f"Missing or invalid {field} at {date}") from exc
+
+    return Bar(date, number("open"), number("high"), number("low"), number("close"), number("volume"))
 
 
 def load_csv_text(
@@ -33,21 +80,7 @@ def load_csv_text(
     regimes: list[RegimeZone] | None = None,
 ) -> Dataset:
     """Parse OHLCV CSV text into a Dataset."""
-    reader = csv.DictReader(io.StringIO(text.strip()))
-    if not reader.fieldnames:
-        raise ValueError("CSV input has no header row.")
-    bars: list[Bar] = []
-    for row in reader:
-        norm = {k.strip().lower(): (v.strip() if v is not None else "") for k, v in row.items() if k}
-        date_val = norm.get("date") or norm.get("time") or norm.get("timestamp") or ""
-        if not date_val:
-            continue
-        open_p = _parse_float(norm.get("open"))
-        high_p = _parse_float(norm.get("high"), open_p)
-        low_p = _parse_float(norm.get("low"), open_p)
-        close_p = _parse_float(norm.get("close"), open_p)
-        vol = _parse_float(norm.get("volume"), 0.0)
-        bars.append(Bar(date=date_val, open=open_p, high=high_p, low=low_p, close=close_p, volume=vol))
+    bars = [_bar(row) for row in _csv_rows(text)]
     if not bars:
         raise ValueError("No valid OHLCV rows found in CSV input.")
     return Dataset(
@@ -56,7 +89,7 @@ def load_csv_text(
         subtitle=subtitle,
         symbol=symbol,
         currency=currency,
-        events=list(events or []),
+        events=events.copy() if isinstance(events, list) else list(events or []),
         regimes=list(regimes or []),
     )
 
@@ -74,7 +107,7 @@ def load_csv(
     """Load an OHLCV CSV file."""
     p = Path(path)
     text = p.read_text(encoding="utf-8")
-    return load_csv_text(
+    dataset = load_csv_text(
         text,
         title=title or p.stem.replace("_", " ").replace("-", " ").title(),
         subtitle=subtitle,
@@ -83,40 +116,39 @@ def load_csv(
         events=events,
         regimes=regimes,
     )
+    dataset.bars = _FileRows(dataset.bars, p.resolve())
+    return dataset
+
+
+def _event(row: dict) -> EventPin:
+    date = _row_time(row)
+    label = str(row.get("label") or row.get("title") or "").strip()
+    if not label:
+        raise ValueError(f"Missing event label at {date}")
+    return EventPin(
+        date=date,
+        label=label,
+        kind=str(row.get("kind") or "default"),
+        subtitle=str(row.get("subtitle") or ""),
+    )
 
 
 def load_events_csv_text(text: str) -> list[EventPin]:
     """Parse event annotations CSV text (date,label,kind[,subtitle])."""
-    if not text.strip():
-        return []
-    reader = csv.DictReader(io.StringIO(text.strip()))
-    events: list[EventPin] = []
-    for row in reader:
-        norm = {k.strip().lower(): (v.strip() if v is not None else "") for k, v in row.items() if k}
-        date_val = norm.get("date") or norm.get("time") or ""
-        label_val = norm.get("label") or norm.get("title") or ""
-        if not date_val or not label_val:
-            continue
-        events.append(
-            EventPin(
-                date=date_val,
-                label=label_val,
-                kind=norm.get("kind") or "default",
-                subtitle=norm.get("subtitle") or "",
-            )
-        )
-    return events
+    return [_event(row) for row in _csv_rows(text)] if text.strip() else []
 
 
 def load_events_csv(path: str | Path) -> list[EventPin]:
     """Load event annotations from a CSV file."""
-    return load_events_csv_text(Path(path).read_text(encoding="utf-8"))
+    source = Path(path)
+    rows = load_events_csv_text(source.read_text(encoding="utf-8"))
+    return _FileRows(rows, source.resolve())
 
 
 def load_json(path: str | Path) -> Dataset:
     """Load a Dataset from JSON (either object with 'bars' or a list of OHLCV dicts)."""
     p = Path(path)
-    raw = json.loads(p.read_text(encoding="utf-8"))
+    raw = json.loads(p.read_text(encoding="utf-8-sig"))
     if isinstance(raw, list):
         bar_dicts = raw
         meta: dict = {}
@@ -126,28 +158,8 @@ def load_json(path: str | Path) -> Dataset:
     else:
         raise ValueError("JSON must be a list of OHLCV bars or a dataset object.")
 
-    bars: list[Bar] = []
-    for item in bar_dicts:
-        bars.append(
-            Bar(
-                date=str(item["date"]),
-                open=_parse_float(item["open"]),
-                high=_parse_float(item["high"]),
-                low=_parse_float(item["low"]),
-                close=_parse_float(item["close"]),
-                volume=_parse_float(item.get("volume", 0.0)),
-            )
-        )
-
-    events = [
-        EventPin(
-            date=str(e["date"]),
-            label=str(e["label"]),
-            kind=str(e.get("kind", "default")),
-            subtitle=str(e.get("subtitle", "")),
-        )
-        for e in meta.get("events", [])
-    ]
+    bars = [_bar(item) for item in bar_dicts]
+    events = [_event(item) for item in meta.get("events", [])]
     regimes = [
         RegimeZone(
             start_date=str(r["start_date"]),
@@ -159,7 +171,7 @@ def load_json(path: str | Path) -> Dataset:
     ]
 
     return Dataset(
-        bars=bars,
+        bars=_FileRows(bars, p.resolve()),
         title=str(meta.get("title") or p.stem.replace("_", " ").replace("-", " ").title()),
         subtitle=str(meta.get("subtitle", "")),
         symbol=str(meta.get("symbol") or p.stem.upper()[:10]),
@@ -175,7 +187,7 @@ def dataset_to_csv_text(dataset: Dataset) -> str:
     writer = csv.writer(buf)
     writer.writerow(["date", "open", "high", "low", "close", "volume"])
     for b in dataset.bars:
-        writer.writerow([b.date, f"{b.open:.2f}", f"{b.high:.2f}", f"{b.low:.2f}", f"{b.close:.2f}", f"{b.volume:.0f}"])
+        writer.writerow([b.date, b.open, b.high, b.low, b.close, b.volume])
     return buf.getvalue()
 
 
@@ -183,9 +195,9 @@ def events_to_csv_text(events: list[EventPin]) -> str:
     """Serialize EventPins to CSV text (used by Studio UI)."""
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow(["date", "label", "kind"])
+    writer.writerow(["date", "label", "kind", "subtitle"])
     for e in events:
-        writer.writerow([e.date, e.label, e.kind])
+        writer.writerow([e.date, e.label, e.kind, e.subtitle])
     return buf.getvalue()
 
 
