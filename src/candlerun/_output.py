@@ -5,10 +5,22 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from .models import Dataset
+
 
 @contextmanager
-def staged_output(destination: Path) -> Iterator[Path]:
+def staged_output(destination: Path, dataset: Dataset | None = None) -> Iterator[Path]:
     """Preserve the extension for encoders and keep rename on one filesystem."""
+    if destination.is_symlink() or (destination.exists() and not destination.is_file()):
+        raise ValueError(f"Choose a regular output file: {destination}")
+    if dataset is not None:
+        # A missing parent followed by ".." may hide an existing link.
+        target = destination.resolve()
+        for source in dataset.input_paths():
+            if source == target or (
+                source.is_file() and target.is_file() and source.samefile(target)
+            ):
+                raise ValueError(f"Choose an output distinct from the input: {source}")
     destination.parent.mkdir(exist_ok=True, parents=True)
     if destination.is_symlink() or (destination.exists() and not destination.is_file()):
         raise ValueError(f"Choose a regular output file: {destination}")

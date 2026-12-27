@@ -2,7 +2,26 @@
 
 from __future__ import annotations
 
+import math
+from collections.abc import Iterable
 from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TypeVar
+
+from ._timeline import Timeline
+
+_Row = TypeVar("_Row")
+
+
+class _FileRows(list[_Row]):
+    """Remember a file even for an empty list, without serializing its path as chart data."""
+
+    def __init__(self, rows: Iterable[_Row], source: Path | None = None):
+        super().__init__(rows)
+        self.source = source
+
+    def copy(self) -> _FileRows[_Row]:
+        return _FileRows(self, self.source)
 
 
 @dataclass(frozen=True)
@@ -17,6 +36,10 @@ class Bar:
     volume: float = 0.0
 
     def __post_init__(self) -> None:
+        if not self.date.strip():
+            raise ValueError("Every bar needs a date or time")
+        if not all(math.isfinite(n) for n in (self.open, self.high, self.low, self.close, self.volume)):
+            raise ValueError(f"Non-finite OHLCV value at {self.date}")
         if self.high < max(self.open, self.close):
             object.__setattr__(self, "high", max(self.open, self.close))
         if self.low > min(self.open, self.close):
@@ -64,6 +87,17 @@ class Dataset:
     def __post_init__(self) -> None:
         if not self.bars:
             raise ValueError("Dataset must contain at least one OHLCV bar.")
+        self._timeline = Timeline([bar.date for bar in self.bars])
+        original = self.bars
+        ordered = (original[i] for i in self._timeline.order)
+        self.bars = _FileRows(ordered, original.source) if isinstance(original, _FileRows) else list(ordered)
+
+    def input_paths(self) -> tuple[Path, ...]:
+        """File origins retained by the loaders, including separately loaded event rows."""
+        return tuple(
+            rows.source for rows in (self.bars, self.events)
+            if isinstance(rows, _FileRows) and rows.source is not None
+        )
 
 
 @dataclass

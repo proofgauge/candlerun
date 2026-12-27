@@ -38,7 +38,7 @@ def build_parser() -> argparse.ArgumentParser:
     src = p_render.add_mutually_exclusive_group(required=True)
     src.add_argument("--input", "-i", help="Path to OHLCV CSV or JSON file.")
     src.add_argument("--sample", "-s", choices=list_sample_datasets(), help="Built-in historical sample dataset.")
-    p_render.add_argument("--events", "-e", help="Optional CSV file of event pins (date,label,kind).")
+    p_render.add_argument("--events", "-e", help="Optional CSV file of event pins (date,label,kind[,subtitle]).")
     p_render.add_argument("--title", help="Override chart title.")
     p_render.add_argument("--symbol", help="Override ticker symbol.")
     p_render.add_argument("--currency", default="$", help="Currency prefix (default: $).")
@@ -76,7 +76,14 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    try:
+        return _run(args)
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError, OverflowError) as exc:
+        print(f"candlerun: {exc}", file=sys.stderr)
+        return 2
 
+
+def _run(args: argparse.Namespace) -> int:
     if args.command == "themes":
         for t in list_themes():
             mode = "dark" if t.is_dark else "light"

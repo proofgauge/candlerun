@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import tempfile
+from dataclasses import replace
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -247,7 +248,7 @@ STUDIO_HTML = """<!doctype html>
       <textarea id="ohlcv"></textarea>
     </div>
     <div>
-      <label for="events_csv">Event Pins CSV (date,label,kind)</label>
+      <label for="events_csv">Event Pins CSV (date,label,kind,subtitle)</label>
       <textarea id="events_csv" style="min-height: 78px;"></textarea>
     </div>
     <button class="primary" id="refreshBtn">Update Preview</button>
@@ -383,16 +384,17 @@ def _build_from_payload(data: dict[str, Any]) -> tuple[Dataset, ChartConfig, flo
     ohlcv_csv = str(data.get("ohlcv_csv", "")).strip()
     events_csv = str(data.get("events_csv", "")).strip()
     events = load_events_csv_text(events_csv) if events_csv else []
-    if ohlcv_csv:
-        ds = load_csv_text(
-            ohlcv_csv,
-            title=str(data.get("title") or base_ds.title),
-            subtitle=base_ds.subtitle,
-            symbol=str(data.get("symbol") or base_ds.symbol),
-            currency=base_ds.currency,
-            events=events,
-            regimes=base_ds.regimes,
-        )
+    if "ohlcv_csv" in data:
+        ds = load_csv_text(ohlcv_csv, currency=base_ds.currency, events=events)
+        # A custom series may overlap the example dates without sharing its annotations.
+        if ds.bars == base_ds.bars:
+            ds = replace(base_ds, events=events)
+        if data.get("title"):
+            ds.title = str(data["title"])
+        if data.get("symbol"):
+            ds.symbol = str(data["symbol"])
+    elif "events_csv" in data:
+        ds = replace(base_ds, events=events)
     else:
         ds = base_ds
 

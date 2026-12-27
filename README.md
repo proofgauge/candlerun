@@ -54,6 +54,37 @@ candlerun samples
 candlerun studio --port 8765
 ```
 
+## Importing a timeline
+
+Try these two fictional files in the same directory. Save the first as `bars.csv`.
+
+```csv
+date,open,high,low,close,volume
+2024-01-08,8,10,7,9,200
+2024-01-05,6,9,5,8,100
+```
+
+Save the second as `events.csv`.
+
+```csv
+date,label,kind,subtitle
+2024-01-06,Field check,default,Weekend
+2030-01-01,Future,default,After chart
+```
+
+```bash
+candlerun render -i bars.csv -e events.csv --width 480 --height 270 --supersample 1 --no-hud --no-volume -o chart.png
+```
+
+The chart starts on January 5. **Field check** appears on January 8, the next bar after the weekend. The 2030 pin falls outside the chart and is omitted. A shaded zone covers only bars within its inclusive dates. A zone spanning just the weekend would be invisible.
+
+- Use UTF-8 CSV or JSON. Each bar needs a time and finite `open`, `high`, `low` and `close` values. Volume defaults to zero. Every event needs a time and a label. Studio preserves fractional values and the optional `subtitle` field when it writes CSV.
+- Use `date`, `time` or `timestamp` for bars and pins. Separate date and clock columns work together. ISO dates and timestamps are sorted before indicators are calculated. Explicit offsets are compared in UTC and unzoned times are treated as UTC. A daily bar represents its whole UTC day. A date-only pin on an intraday chart selects the first bar of that day or the next available bar within range.
+- Use `HH:MM` for one session, or numeric timestamps in one unit. Other text labels retain input order and match exactly. Duplicate bar times and mixed time conventions are rejected.
+- Choose a separate output file. The CLI exits with status 2 on an input collision, even with `--format png`. In Python, pass the dataset and event list from `load_csv`, `load_json` and `load_events_csv` directly to keep the same protection. These exporters raise `ValueError` on a collision. Pasted text and rows rebuilt as plain lists carry no source path.
+
+Run `python -m pytest -q tests/test_input_timeline.py` to check file protection, import order, Studio round trips and the pixels in the first and last frames.
+
 ## Python API
 
 ```python

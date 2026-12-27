@@ -37,7 +37,7 @@ def render_png(
 ) -> Path:
     """Render a single high-resolution PNG frame."""
     final = Path(output_path)
-    with staged_output(final) as out:
+    with staged_output(final, dataset) as out:
         renderer = CandleRenderer(dataset, config)
         img = renderer.render_frame(progress=progress)
         img.save(out, format="PNG", optimize=True)
@@ -52,7 +52,7 @@ def render_gif(
 ) -> Path:
     """Render an animated GIF with crisp palette quantization."""
     final = Path(output_path)
-    with staged_output(final) as out:
+    with staged_output(final, dataset) as out:
         fps = max(5, min(30, int(config.fps)))
         hold_frames = max(0, int(round(hold_seconds * fps)))
         total_frames = max(12, int(round(config.duration * fps))) + hold_frames
@@ -147,11 +147,11 @@ def render_mp4(
     hold_seconds: float = 1.0,
 ) -> Path:
     """Render an H.264 MP4 video via FFmpeg."""
-    ffmpeg = shutil.which("ffmpeg")
-    if not ffmpeg:
-        raise RuntimeError("FFmpeg is required for MP4 export but was not found on PATH.")
     final = Path(output_path)
-    with staged_output(final) as out:
+    with staged_output(final, dataset) as out:
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            raise RuntimeError("FFmpeg is required for MP4 export but was not found on PATH.")
         fps = max(10, min(60, int(config.fps)))
         hold_frames = max(0, int(round(hold_seconds * fps)))
         total_frames = max(12, int(round(config.duration * fps))) + hold_frames
@@ -203,11 +203,11 @@ def render_webm(
     hold_seconds: float = 1.0,
 ) -> Path:
     """Render a VP9 WebM video (supports transparent alpha when config.transparent=True)."""
-    ffmpeg = shutil.which("ffmpeg")
-    if not ffmpeg:
-        raise RuntimeError("FFmpeg is required for WebM export but was not found on PATH.")
     final = Path(output_path)
-    with staged_output(final) as out:
+    with staged_output(final, dataset) as out:
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            raise RuntimeError("FFmpeg is required for WebM export but was not found on PATH.")
         fps = max(10, min(60, int(config.fps)))
         hold_frames = max(0, int(round(hold_seconds * fps)))
         total_frames = max(12, int(round(config.duration * fps))) + hold_frames
